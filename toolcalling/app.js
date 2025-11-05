@@ -1,61 +1,47 @@
 import readline from "node:readline/promises";
 import Groq from "groq-sdk";
-import { tavily } from "@tavily/core";
+import axios from "axios";
 import dotenv from "dotenv";
 dotenv.config();
 
-const tvly = tavily({apiKey: process.env.TAVILY_API_KEY});
-const groq = new Groq({apiKey: process.env.GROQ_API_KEY});
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
 async function main() {
-
-    const rl = readline.createInterface({input : process.stdin , output: process.stdout});
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
   const messages = [
     {
       role: "system",
-      content: `You are a Smart Personal assistant who answer the Asked Questions. 
-      You have Access to following tools:
-      1.webSearch({query} : {query:string})`,
+      content: `You are a Smart Personal assistant who can answer real-time questions using web search. 
+      Available tools:
+      1. webSearch({ query: string })`,
     },
-    // {
-    //   role: "user",
-    //   content: "Current Weather in Nellore ?",
-    // },
   ];
 
   while (true) {
+    const question = await rl.question("You: ");
 
-    const question = await rl.question('You : ')
+    if (question === "bye") break;
 
-    // bye
-    if(question === "bye"){
-        break;
-    }
-
-    messages.push({
-        role : "user",
-        content : question,
-    }) 
+    messages.push({ role: "user", content: question });
 
     while (true) {
       const completions = await groq.chat.completions.create({
         model: "llama-3.3-70b-versatile",
-        temperature: 0,
         messages,
+        temperature: 0,
         tools: [
           {
             type: "function",
             function: {
               name: "webSearch",
-              description:
-                "Search the latest information and realtime data on the internet",
+              description: "Search latest information on the internet",
               parameters: {
                 type: "object",
                 properties: {
                   query: {
                     type: "string",
-                    description: "The Search Query to perform search on.",
+                    description: "Query to search online",
                   },
                 },
                 required: ["query"],
@@ -75,12 +61,11 @@ async function main() {
       }
 
       for (const tool of toolCalls) {
-        // console.log("tool :" , tool)
         const functionName = tool.function.name;
-        const functionParams = tool.function.arguments;
+        const functionParams = JSON.parse(tool.function.arguments);
 
         if (functionName === "webSearch") {
-          const toolResult = await webSearch(JSON.parse(functionParams));
+          const toolResult = await webSearch(functionParams);
 
           messages.push({
             role: "tool",
@@ -92,20 +77,34 @@ async function main() {
       }
     }
   }
-
-
 }
 
-main();
-
 const webSearch = async ({ query }) => {
-  console.log("Calling Web Search....");
+  console.log("Calling Web Search...");
 
-  const response = await tvly.search(query);
+  try {
+    const response = await axios.post(
+      "https://google.serper.dev/search",
+      { q: query },
+      {
+        headers: {
+          "X-API-KEY": process.env.SERPER_API_KEY,
+          "Content-Type": "application/json",
+        },
+      }
+    );
 
-  const finalResult = response.results
-    .map((result) => result.content)
-    .join("\n\n");
+    const organic = response.data.organic || [];
 
-  return finalResult;
+    if (organic.length === 0) return "No results found";
+
+    return organic
+      .map((item) => `${item.title}\n${item.snippet}\n${item.link}`)
+      .join("\n\n");
+
+  } catch (error) {
+    return "Search error: " + error.message;
+  }
 };
+
+main();
